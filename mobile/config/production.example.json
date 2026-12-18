@@ -1,0 +1,5 @@
+{
+  "API_BASE_URL": "https://replace-after-deployment",
+  "AUTH_BASE_URL": "https://PROJECT_REF.supabase.co",
+  "AUTH_PUBLIC_KEY": "replace-with-the-public-key"
+}

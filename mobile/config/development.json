@@ -1,0 +1,5 @@
+{
+  "API_BASE_URL": "http://10.0.2.2:8080",
+  "AUTH_BASE_URL": "http://10.0.2.2:54321",
+  "AUTH_PUBLIC_KEY": "local-development-public-key"
+}
