@@ -424,6 +424,7 @@ class TaskStore {
             'description': '',
             'tagIds': const <String>[],
             'progress': 0,
+            'requiresProof': false,
           },
           ...payload['data'] as Json,
         };
@@ -431,6 +432,11 @@ class TaskStore {
         for (final MapEntry(:key, :value)
             in (payload['changes'] as Json).entries) {
           current[key] = (value as Json)['to'];
+        }
+        // A ticked-off task that now needs proof is open again
+        if (current['requiresProof'] == true && current['status'] == 'done') {
+          current['status'] = 'pending';
+          current['doneAt'] = null;
         }
       case 'update' when current != null:
         current.addAll(payload['data'] as Json);
@@ -455,7 +461,18 @@ class TaskStore {
   }
 
   static void _applyStatus(Json task, String status) {
-    if (status == 'restored') {
+    if (status == 'reopened') {
+      if (task['status'] != 'done' && task['status'] != 'completed') return;
+      task
+        ..['status'] = 'pending'
+        ..['doneAt'] = null
+        ..['completedAt'] = null;
+    } else if (status == 'done') {
+      if (task['requiresProof'] == true) return;
+      task
+        ..['status'] = 'done'
+        ..['doneAt'] ??= DateTime.now().toUtc().toIso8601String();
+    } else if (status == 'restored') {
       if (task['status'] != 'archived') return;
       // Only the server knows the earlier state if it was archived there
       task['status'] = task.remove('statusBeforeArchive') ?? 'pending';

@@ -13,6 +13,8 @@ enum TaskStatus {
   uncertain,
   rejected,
   challengePending('challenge_pending'),
+  // Ticked off by hand; never counted as proven
+  done,
   archived;
 
   const TaskStatus([this._code]);
@@ -27,7 +29,8 @@ enum TaskStatus {
   );
 
   bool get isBeingVerified => this == verificationQueued || this == verifying;
-  bool get isOpen => this != completed && this != archived;
+  bool get isOpen => this != completed && this != done && this != archived;
+  bool get isFinished => this == completed || this == done;
 }
 
 class Task {
@@ -42,6 +45,8 @@ class Task {
   String? get parentTaskId => json['parentTaskId'] as String?;
   String? get recurrenceSourceId => json['recurrenceSourceId'] as String?;
   bool get hasCriteria => json['hasCriteria'] as bool? ?? false;
+  // Finished by evidence and verification instead of a tick
+  bool get requiresProof => json['requiresProof'] as bool? ?? hasCriteria;
   int get progress => json['progress'] as int? ?? 0;
   List<String> get tagIds => (json['tagIds'] as List? ?? const []).cast();
   TaskStatus get status => TaskStatus.parse(json['status'] as String);
@@ -52,6 +57,8 @@ class Task {
   DateTime? get dueAt => _date('dueAt');
   DateTime? get remindAt => _date('remindAt');
   DateTime? get completedAt => _date('completedAt');
+  DateTime? get doneAt => _date('doneAt');
+  DateTime? get finishedAt => completedAt ?? doneAt;
   DateTime? get createdAt => _date('createdAt');
 
   DateTime? _date(String field) {
