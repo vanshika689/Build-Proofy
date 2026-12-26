@@ -1,4 +1,4 @@
-package com.example.build_proof
+package com.buildproof.app
 
 import io.flutter.embedding.android.FlutterActivity
 
