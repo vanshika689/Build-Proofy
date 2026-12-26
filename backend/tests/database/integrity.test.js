@@ -121,9 +121,9 @@ describe('accounts', () => {
 
 describe('task states', () => {
   const allowed = {
-    pending: ['in_progress', 'awaiting_evidence', 'verification_queued', 'archived'],
-    in_progress: ['pending', 'awaiting_evidence', 'verification_queued', 'archived'],
-    awaiting_evidence: ['in_progress', 'verification_queued', 'archived'],
+    pending: ['in_progress', 'awaiting_evidence', 'verification_queued', 'archived', 'done'],
+    in_progress: ['pending', 'awaiting_evidence', 'verification_queued', 'archived', 'done'],
+    awaiting_evidence: ['in_progress', 'verification_queued', 'archived', 'done', 'pending'],
     verification_queued: ['verifying', 'in_progress', 'awaiting_evidence', 'archived'],
     verifying: [
       'completed',
@@ -138,17 +138,62 @@ describe('task states', () => {
       'verification_queued',
       'challenge_pending',
       'archived',
+      'done',
+      'pending',
     ],
-    uncertain: ['in_progress', 'awaiting_evidence', 'verification_queued', 'archived'],
-    rejected: ['awaiting_evidence', 'verification_queued', 'challenge_pending', 'archived'],
-    challenge_pending: ['in_progress', 'awaiting_evidence', 'verification_queued', 'archived'],
-    completed: ['archived'],
+    uncertain: [
+      'in_progress',
+      'awaiting_evidence',
+      'verification_queued',
+      'archived',
+      'done',
+      'pending',
+    ],
+    rejected: [
+      'awaiting_evidence',
+      'verification_queued',
+      'challenge_pending',
+      'archived',
+      'done',
+      'pending',
+    ],
+    challenge_pending: [
+      'in_progress',
+      'awaiting_evidence',
+      'verification_queued',
+      'archived',
+      'done',
+      'pending',
+    ],
+    // Reopening a finished task
+    completed: ['archived', 'pending'],
+    done: ['pending', 'archived'],
     archived: [],
   };
 
   it('covers every state in the database', async () => {
     const { rows } = await db.query('select unnest(enum_range(null::task_status))::text as status');
     expect(rows.map((row) => row.status).sort()).toEqual(Object.keys(allowed).sort());
+  });
+
+  it('keeps ticked-off tasks apart from proof and clears times when reopened', async () => {
+    const task = await createTask(db, user);
+    const set = (sql) => db.query(`update tasks set ${sql} where id = $1`, [task.id]);
+    await set("status = 'done'");
+    let { rows } = await db.query('select done_at, completed_at from tasks where id = $1', [
+      task.id,
+    ]);
+    expect(rows[0].done_at).not.toBeNull();
+    expect(rows[0].completed_at).toBeNull();
+    await expect(set('requires_proof = true')).rejects.toThrow();
+    await expect(set('done_at = null')).resolves.toBeDefined();
+    ({ rows } = await db.query('select done_at from tasks where id = $1', [task.id]));
+    expect(rows[0].done_at).not.toBeNull();
+    await set("status = 'pending'");
+    ({ rows } = await db.query('select done_at from tasks where id = $1', [task.id]));
+    expect(rows[0].done_at).toBeNull();
+    await set('requires_proof = true');
+    await expect(set("status = 'done'")).rejects.toThrow();
   });
 
   it('allows exactly the documented transitions', async () => {
