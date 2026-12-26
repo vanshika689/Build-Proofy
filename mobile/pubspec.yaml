@@ -47,6 +47,11 @@ flutter:
 
   uses-material-design: true
   fonts:
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader.ttf
+        - asset: assets/fonts/Newsreader-Italic.ttf
+          style: italic
     - family: Archivo
       fonts:
         - asset: assets/fonts/Archivo.ttf
@@ -57,4 +62,5 @@ flutter:
           weight: 500
   assets:
     - assets/fonts/Archivo-OFL.txt
+    - assets/fonts/Newsreader-OFL.txt
     - assets/fonts/IBMPlexMono-OFL.txt
