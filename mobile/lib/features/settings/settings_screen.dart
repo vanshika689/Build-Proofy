@@ -277,6 +277,7 @@ class _AccountSettingsState extends ConsumerState<_AccountSettings> {
           180: '3 hours before',
           1440: '1 day before',
         }, enabled: notifications),
+        _DailySummarySetting(enabled: notifications),
         const SectionTitle('Feedback'),
         choice('Tone of feedback', 'feedbackStyle', const {
           'supportive': 'Supportive',
@@ -338,6 +339,66 @@ class _AccountSettingsState extends ConsumerState<_AccountSettings> {
           ),
         ])
           LabeledValue(label, value),
+      ],
+    );
+  }
+}
+
+class _DailySummarySetting extends ConsumerWidget {
+  const _DailySummarySetting({required this.enabled});
+
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final summary = ref.watch(dailySummaryProvider);
+    final controller = ref.read(dailySummaryProvider.notifier);
+    final time = TimeOfDay(
+      hour: summary.minutes ~/ 60,
+      minute: summary.minutes % 60,
+    );
+    final shown = MaterialLocalizations.of(context).formatTimeOfDay(time);
+
+    Future<void> turn(bool on) async {
+      if (on) {
+        final allowed = await ref
+            .read(reminderServiceProvider)
+            .requestPermission();
+        if (!allowed && context.mounted) {
+          showMessage(
+            context,
+            'Allow notifications for Build Proof in the Android settings.',
+          );
+        }
+      }
+      await controller.setEnabled(on);
+    }
+
+    Future<void> pick() async {
+      final chosen = await showTimePicker(context: context, initialTime: time);
+      if (chosen != null) {
+        await controller.setMinutes(chosen.hour * 60 + chosen.minute);
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Daily summary'),
+          subtitle: Text('At $shown, what is due that day on this phone'),
+          value: summary.enabled,
+          onChanged: enabled ? turn : null,
+        ),
+        if (summary.enabled)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            enabled: enabled,
+            title: const Text('Summary time'),
+            trailing: Text(shown),
+            onTap: pick,
+          ),
       ],
     );
   }

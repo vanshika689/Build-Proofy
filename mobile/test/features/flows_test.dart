@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:build_proof/features/today/today_screen.dart';
+import 'package:build_proof/core/notifications/reminders.dart';
 import 'package:build_proof/app/early_links.dart';
 import 'package:build_proof/app/router.dart';
 import 'package:build_proof/core/data/sync_controller.dart';
@@ -468,6 +470,19 @@ void main() {
       app.backend.online = true;
       await settle(tester, 15);
       expect(find.textContaining('No email field is visible.'), findsOneWidget);
+    });
+
+    testWidgets('a new task opened from the app icon closes to Today', (
+      tester,
+    ) async {
+      await openApp(tester, path: '/new-task');
+      await tester.enterText(find.byType(TextFormField).first, 'Quick one');
+      await settle(tester, 1);
+      await tester.binding.handlePopRoute();
+      await settle(tester, 1);
+      await tapText(tester, 'Discard');
+      expect(find.text('Quick one'), findsNothing);
+      expect(find.byType(TodayScreen), findsOneWidget);
     });
 
     testWidgets('editing asks before changes are lost', (tester) async {
@@ -1238,6 +1253,21 @@ void main() {
       expect(backend.bodiesOf('POST /v1/me/consent'), [
         {'granted': false},
       ]);
+    });
+
+    testWidgets('turns the daily summary on and keeps its time', (
+      tester,
+    ) async {
+      final app = await openApp(tester, path: '/settings');
+      await scrollTo(tester, find.text('Daily summary'));
+      expect(find.text('Summary time'), findsNothing);
+      await tapText(tester, 'Daily summary');
+      expect(app.container.read(dailySummaryProvider).enabled, isTrue);
+      await scrollTo(tester, find.text('Summary time'));
+      expect(find.text('8:00 AM'), findsOneWidget);
+      await tapText(tester, 'Daily summary');
+      expect(app.container.read(dailySummaryProvider).enabled, isFalse);
+      expect(find.text('Summary time'), findsNothing);
     });
 
     testWidgets('opens only GitHub for linking', (tester) async {

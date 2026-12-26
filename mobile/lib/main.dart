@@ -65,6 +65,7 @@ Future<void> main() async {
 // Reminders and messages. The app works without them
 Future<void> startServices(ProviderContainer container) async {
   void openTask(String id) {
+    if (id == todayTarget) return container.read(routerProvider).go('/today');
     if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) return;
     unawaited(container.read(routerProvider).push('/task/$id'));
   }

@@ -1,10 +1,13 @@
 import 'package:build_proof/core/data/task_models.dart';
+import 'package:build_proof/core/providers.dart';
 import 'package:build_proof/core/notifications/reminders.dart';
 import 'package:build_proof/features/calendar/calendar_screen.dart';
 import 'package:build_proof/features/criteria/criteria_screen.dart';
 import 'package:build_proof/features/evidence/evidence_screen.dart';
 import 'package:build_proof/features/today/today_screen.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../fake_backend.dart';
 
@@ -147,6 +150,88 @@ void main() {
       );
       expect(planned, hasLength(100));
       expect(planned.first.time, now.add(const Duration(hours: 1)));
+    });
+  });
+
+  group('daily summary', () {
+    DateTime on(int day, [int hour = 10]) => DateTime(2026, 12, day, hour);
+    final tasks = [
+      task('pending', id: 1, due: on(18)),
+      task('pending', id: 2, due: on(18, 23), proof: true),
+      task('done', id: 3, due: on(18)),
+      task('archived', id: 4, due: on(18)),
+      task('pending', id: 5, due: on(20)),
+      task('pending', id: 6, due: on(30)),
+      task('pending', id: 7),
+    ];
+
+    test('is off until it is switched on', () {
+      expect(const DailySummary().enabled, isFalse);
+      expect(
+        planDailySummaries(tasks, now, settings: const DailySummary()),
+        isEmpty,
+      );
+    });
+
+    test('counts open tasks due that day and skips days with none', () {
+      final planned = planDailySummaries(
+        tasks,
+        now,
+        settings: const DailySummary(enabled: true, minutes: 8 * 60 + 30),
+      );
+      // 8:30 today has passed, the 30th is beyond the week planned
+      expect(
+        [for (final item in planned) item.time],
+        [DateTime(2026, 12, 18, 8, 30), DateTime(2026, 12, 20, 8, 30)],
+      );
+      expect(
+        [for (final item in planned) item.body],
+        ['2 tasks, 1 needs proof', '1 task'],
+      );
+      expect(planned.every((item) => item.taskId == todayTarget), isTrue);
+      expect({for (final item in planned) item.id}, hasLength(2));
+      // Never the number of a task reminder
+      expect(planned.every((item) => item.id >= 0x10000000), isTrue);
+      expect(planned.every((item) => item.id < 0x80000000), isTrue);
+    });
+
+    test('includes today while its time is still ahead', () {
+      final planned = planDailySummaries(
+        [task('pending', due: on(17, 20), proof: true)],
+        now,
+        settings: const DailySummary(enabled: true, minutes: 18 * 60),
+      );
+      expect(planned.single.time, DateTime(2026, 12, 17, 18));
+      expect(planned.single.body, '1 task, 1 needs proof');
+    });
+
+    test('changes its message when the counts change', () {
+      const settings = DailySummary(enabled: true);
+      final before = planDailySummaries(tasks, now, settings: settings);
+      final after = planDailySummaries(
+        [...tasks, task('pending', id: 8, due: on(18))],
+        now,
+        settings: settings,
+      );
+      expect(after.first.id, before.first.id);
+      expect(after.first.payload, isNot(before.first.payload));
+    });
+
+    test('keeps its setting on this phone', () async {
+      SharedPreferences.setMockInitialValues({});
+      final saved = await SharedPreferences.getInstance();
+      ProviderContainer open() => ProviderContainer(
+        overrides: [preferencesProvider.overrideWithValue(saved)],
+      );
+      final first = open();
+      await first.read(dailySummaryProvider.notifier).setEnabled(true);
+      await first.read(dailySummaryProvider.notifier).setMinutes(19 * 60 + 30);
+      first.dispose();
+      final second = open();
+      addTearDown(second.dispose);
+      final summary = second.read(dailySummaryProvider);
+      expect(summary.enabled, isTrue);
+      expect(summary.minutes, 19 * 60 + 30);
     });
   });
 
