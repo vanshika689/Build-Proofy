@@ -235,7 +235,9 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
         if (!leave || !context.mounted) return;
         setState(() => _edited = false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (context.mounted) context.pop();
+          if (!context.mounted) return;
+          // Opened from the app icon, the sheet can be the only page
+          context.canPop() ? context.pop() : context.go('/today');
         });
       },
       child: Form(key: _form, child: fields),
