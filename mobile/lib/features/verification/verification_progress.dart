@@ -54,6 +54,15 @@ class _VerificationProgressState extends ConsumerState<VerificationProgress> {
     );
   }
 
+  // A new stage or a retry is followed closely again
+  @override
+  void didUpdateWidget(VerificationProgress old) {
+    super.didUpdateWidget(old);
+    String state(Json job) =>
+        '${job['id']} ${job['status']} ${job['stage']} ${job['waitingReason']}';
+    if (state(old.job) != state(widget.job)) _checks = 0;
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -79,8 +88,16 @@ class _VerificationProgressState extends ConsumerState<VerificationProgress> {
     );
     final sync = ref.read(syncProvider.notifier);
     final profile = ref.read(documentProvider(profilePath).notifier);
-    final data = await overview.refresh();
-    if (!mounted || data?['job'] == null) {
+    Json? data;
+    try {
+      data = await overview.refresh();
+    } on Exception catch (error) {
+      debugPrint('Verification status not read: ${error.runtimeType}');
+    }
+    if (!mounted) return;
+    // No answer, or another refresh at the same time, says nothing about the
+    // job, so it is followed until an answer shows that it has ended
+    if (data != null && data['job'] == null) {
       await sync.sync();
       await profile.refresh();
     } else {
@@ -108,11 +125,14 @@ class _VerificationProgressState extends ConsumerState<VerificationProgress> {
     final later = readTime(widget.job['expectedAfter']);
     final waiting = switch (widget.job['waitingReason']) {
       'quota' =>
-        'The free daily allowance of the analysis is used up. Your evidence '
-            'is saved, and this continues by itself.',
+        'The free daily allowance for AI checks is used up. Your evidence '
+            'is saved, and the verification continues by itself after the '
+            'reset.',
       'provider_unavailable' =>
         'The analysis service is not answering. This continues by itself.',
-      'server_busy' => 'Something went wrong. This is tried again by itself.',
+      'server_busy' =>
+        'A step of the verification failed. It is tried again by itself, '
+            'and your evidence is kept.',
       _ => null,
     };
     return Panel(

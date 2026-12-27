@@ -290,14 +290,9 @@ class _CriteriaScreenState extends ConsumerState<CriteriaScreen> {
     final overview = document.data;
     if (overview != null && _items == null) unawaited(_load(overview));
     final items = _items;
-    final usage = profile?['usage'] as Json?;
     final analysis =
         (profile?['features'] as Json?)?['evidenceAnalysis'] != false;
-    final left = usage == null
-        ? null
-        : (usage['generationsPerDay'] as int) -
-              (usage['generationsToday'] as int);
-    final suggest = analysis && left != 0;
+    final suggest = analysis;
     final appBar = AppBar(
       title: Text(
         task?.title ?? 'Criteria',
@@ -353,16 +348,11 @@ class _CriteriaScreenState extends ConsumerState<CriteriaScreen> {
             'Write each point as a sentence. Evidence is checked against '
             'every point, and all points count equally unless you change it.',
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: Spacing.xs),
-            child: Muted(
-              !analysis
-                  ? 'Suggestions are not available on this server.'
-                  : left == null
-                  ? ''
-                  : '${plural(left, 'suggestion')} left today',
+          if (!analysis)
+            const Padding(
+              padding: EdgeInsets.only(top: Spacing.xs),
+              child: Muted('Suggestions are not available on this server.'),
             ),
-          ),
           if (questions.isNotEmpty) ...[
             const SectionTitle('Worth clarifying'),
             for (final text in questions)

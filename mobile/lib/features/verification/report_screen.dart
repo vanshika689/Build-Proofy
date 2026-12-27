@@ -324,8 +324,8 @@ class _AppealSheetState extends ConsumerState<AppealSheet> {
         const SizedBox(height: Spacing.sm),
         const Muted(
           'The same evidence is reviewed again with your explanation. Each '
-          'result can be appealed once. An appeal counts toward your daily '
-          'limit. To show something new, add evidence and verify again.',
+          'result can be appealed once. To show something new, add evidence '
+          'and verify again.',
         ),
         const SizedBox(height: Spacing.md),
         TextField(

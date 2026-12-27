@@ -121,14 +121,7 @@ Body profile({bool ready = true, bool consent = true, Body more = const {}}) =>
         'evidenceRetentionDays': 90,
       },
       'github': null,
-      'usage': {
-        'storageBytes': 1048576,
-        'storageLimitBytes': 52428800,
-        'verificationsToday': 1,
-        'verificationsPerDay': 10,
-        'generationsToday': 0,
-        'generationsPerDay': 10,
-      },
+      'usage': {'storageBytes': 1048576, 'storageLimitBytes': 52428800},
       'features': {
         'evidenceAnalysis': true,
         'browserTests': true,

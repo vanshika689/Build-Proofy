@@ -322,23 +322,12 @@ class _AccountSettingsState extends ConsumerState<_AccountSettings> {
           text: github == null ? 'Not linked' : 'Linked as ${github['login']}',
           path: '/github',
         ),
-        const SectionTitle('Use today'),
-        for (final (label, value) in [
-          (
-            'Verifications',
-            '${usage['verificationsToday']} of ${usage['verificationsPerDay']}',
-          ),
-          (
-            'Suggestions for criteria',
-            '${usage['generationsToday']} of ${usage['generationsPerDay']}',
-          ),
-          (
-            'Storage',
-            '${formatBytes(usage['storageBytes'] as num)} of '
-                '${formatBytes(usage['storageLimitBytes'] as num)}',
-          ),
-        ])
-          LabeledValue(label, value),
+        const SectionTitle('Storage'),
+        LabeledValue(
+          'Evidence',
+          '${formatBytes(usage['storageBytes'] as num)} of '
+              '${formatBytes(usage['storageLimitBytes'] as num)}',
+        ),
       ],
     );
   }

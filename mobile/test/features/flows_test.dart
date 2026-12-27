@@ -4,6 +4,7 @@ import 'package:build_proof/features/today/today_screen.dart';
 import 'package:build_proof/core/notifications/reminders.dart';
 import 'package:build_proof/app/early_links.dart';
 import 'package:build_proof/app/router.dart';
+import 'package:build_proof/core/data/documents.dart';
 import 'package:build_proof/core/data/sync_controller.dart';
 import 'package:build_proof/core/session/session_controller.dart';
 import 'package:build_proof/features/settings/timezone_picker.dart';
@@ -923,6 +924,8 @@ void main() {
       );
       expect(boxes, hasLength(2));
       expect(boxes.every((box) => box.value ?? false), isTrue);
+      // Verifications have no daily limit, so no count is shown
+      expect(find.textContaining('left today'), findsNothing);
       await tapText(tester, 'Start verification');
       final body = backend.bodiesOf(verifyName).single! as Body;
       expect(body['evidenceIds'], unorderedEquals(['e1', 'e2']));
@@ -957,6 +960,52 @@ void main() {
       expect(backend.bodiesOf(overviewName).length, calls);
     });
 
+    testWidgets('keeps following through a retry until the result', (
+      tester,
+    ) async {
+      final backend = withTask(
+        overview(
+          criteria: confirmed,
+          job: job(waiting: 'server_busy'),
+        ),
+      );
+      final app = await openApp(
+        tester,
+        path: '/task/$taskId',
+        backend: backend,
+      );
+      expect(
+        find.textContaining('It is tried again by itself'),
+        findsOneWidget,
+      );
+
+      // A check that fails while another refresh runs must not end the following
+      var overlapped = false;
+      backend.answers[overviewName] = (_) {
+        if (overlapped) return overview(criteria: confirmed, job: job());
+        overlapped = true;
+        unawaited(
+          app.container
+              .read(documentProvider(overviewPath(taskId)).notifier)
+              .refresh(),
+        );
+        return const Refusal(503, 'server_busy', 'Busy');
+      };
+      await settle(tester, 8);
+      expect(overlapped, isTrue);
+      expect(find.text('Checking each criterion'), findsOneWidget);
+      expect(find.textContaining('It is tried again by itself'), findsNothing);
+
+      backend.answers[overviewName] = overview(
+        criteria: confirmed,
+        attempts: [attempt()],
+        verdicts: {'c1': 'passed'},
+      );
+      await settle(tester, 8);
+      expect(find.text('Checking each criterion'), findsNothing);
+      expect(find.text('One of two points is met.'), findsOneWidget);
+    });
+
     testWidgets('explains a spent daily allowance', (tester) async {
       await openApp(
         tester,
@@ -969,6 +1018,8 @@ void main() {
         ),
       );
       expect(find.textContaining('free daily allowance'), findsOneWidget);
+      expect(find.textContaining('continues by itself'), findsOneWidget);
+      expect(find.text('Verified'), findsNothing);
       expect(find.textContaining('Next try'), findsOneWidget);
     });
 

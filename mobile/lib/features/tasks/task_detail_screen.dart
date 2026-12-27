@@ -705,20 +705,12 @@ Future<void> submitForVerification(
   required bool usesModel,
   int? criteriaCount,
 }) async {
-  final usage = ref.read(profileProvider)?['usage'] as Json?;
-  final left = usage == null
-      ? null
-      : (usage['verificationsPerDay'] as int? ?? 0) -
-            (usage['verificationsToday'] as int? ?? 0);
   final chosen = await showModalBottomSheet<List<String>>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => _ChooseEvidence(
-      evidence: evidence,
-      criteriaCount: criteriaCount,
-      left: left,
-    ),
+    builder: (_) =>
+        _ChooseEvidence(evidence: evidence, criteriaCount: criteriaCount),
   );
   if (chosen == null || !context.mounted) return;
   // Automatic checks send nothing to the hosted model
@@ -765,15 +757,10 @@ Future<Json> sendOnce(
 
 // Every item is included; unticking one leaves it out of this check
 class _ChooseEvidence extends StatefulWidget {
-  const _ChooseEvidence({
-    required this.evidence,
-    required this.criteriaCount,
-    required this.left,
-  });
+  const _ChooseEvidence({required this.evidence, required this.criteriaCount});
 
   final List<Json> evidence;
   final int? criteriaCount;
-  final int? left;
 
   @override
   State<_ChooseEvidence> createState() => _ChooseEvidenceState();
@@ -789,8 +776,6 @@ class _ChooseEvidenceState extends State<_ChooseEvidence> {
     final facts = [
       if (widget.criteriaCount case final count?)
         'Checked against ${plural(count, 'criterion', 'criteria')}',
-      if (widget.left case final left?)
-        '${plural(left, 'verification')} left today',
     ];
     return SafeArea(
       child: Padding(
