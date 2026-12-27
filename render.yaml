@@ -24,7 +24,7 @@ services:
         sync: false
       # Change to cloudflare once the account id and token are set
       - key: INFERENCE_PROVIDER
-        value: none
+        value: cloudflare
       - key: BROWSER_PROVIDER
         value: none
       - key: PUBLIC_URL
