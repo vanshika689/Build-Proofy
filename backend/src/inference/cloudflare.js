@@ -2,7 +2,24 @@ import { nextUtcDay, ServiceUnavailable } from '../utils/errors.js';
 
 const minutes = (count) => new Date(Date.now() + count * 60_000);
 
-export function createCloudflareProvider(env, { fetch = globalThis.fetch } = {}) {
+// Quick repeats inside one request for rate limits and brief outages; longer waits are left to
+// the verification worker, which keeps the job and its evidence
+const tries = 3;
+const firstWaitMs = 1000;
+const longestWaitMs = 8000;
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const transient = (status) => status === 429 || status >= 500;
+
+export function createCloudflareProvider(
+  env,
+  { fetch = globalThis.fetch, sleep = pause, random = Math.random } = {},
+) {
+  function waitBefore(attempt, response) {
+    const asked = Number(response?.headers?.get?.('retry-after')) * 1000;
+    const growing = firstWaitMs * 2 ** (attempt - 1) * (0.75 + random() * 0.5);
+    return Math.min(longestWaitMs, asked > 0 ? asked : growing);
+  }
+
   const url = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions`;
 
   function failure(status, body) {
@@ -11,11 +28,14 @@ export function createCloudflareProvider(env, { fetch = globalThis.fetch } = {})
     if (codes.includes(3036)) {
       return new ServiceUnavailable('quota', detail, { retryAt: nextUtcDay() });
     }
-    // Wrong credentials or a removed model need the owner, so waiting work retries slowly
+    // Wrong credentials or a removed model need the owner, so waiting work retries slowly.
+    // Other failures are retried by the worker with growing waits
     const permanent = [400, 401, 403, 404, 410].includes(status);
-    return new ServiceUnavailable('provider_unavailable', detail, {
-      retryAt: minutes(permanent ? 60 : 2),
-    });
+    return new ServiceUnavailable(
+      'provider_unavailable',
+      detail,
+      permanent ? { retryAt: minutes(60) } : {},
+    );
   }
 
   return {
@@ -32,9 +52,8 @@ export function createCloudflareProvider(env, { fetch = globalThis.fetch } = {})
             })),
           ]
         : text;
-      let response;
-      try {
-        response = await fetch(url, {
+      const send = () =>
+        fetch(url, {
           method: 'POST',
           headers: {
             authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
@@ -53,14 +72,30 @@ export function createCloudflareProvider(env, { fetch = globalThis.fetch } = {})
           }),
           signal: AbortSignal.timeout(env.INFERENCE_TIMEOUT_SECONDS * 1000),
         });
-      } catch (error) {
-        throw new ServiceUnavailable('provider_unavailable', 'hosted model did not answer', {
-          retryAt: minutes(2),
-          cause: error,
-        });
+
+      let response;
+      let body;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          response = await send();
+        } catch (error) {
+          // After a timeout the model may still be working, so it is not asked again at once
+          if (error?.name !== 'TimeoutError' && attempt < tries) {
+            await sleep(waitBefore(attempt));
+            continue;
+          }
+          throw new ServiceUnavailable('provider_unavailable', 'hosted model did not answer', {
+            cause: error,
+          });
+        }
+        body = await response.json().catch(() => null);
+        if (response.ok && body?.success !== false) break;
+        const problem = failure(response.status, body);
+        if (problem.reason === 'quota' || !transient(response.status) || attempt >= tries) {
+          throw problem;
+        }
+        await sleep(waitBefore(attempt, response));
       }
-      const body = await response.json().catch(() => null);
-      if (!response.ok || body?.success === false) throw failure(response.status, body);
 
       const result = body?.result ?? body;
       const usage = result?.usage ?? {};

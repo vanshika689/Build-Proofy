@@ -1,5 +1,5 @@
 import { findTask, toTask } from '../db/taskRows.js';
-import { AppError, nextUtcDay, notConfigured, notFoundError } from '../utils/errors.js';
+import { AppError, notConfigured, notFoundError } from '../utils/errors.js';
 import { requireConsent } from './accountService.js';
 import { recordAudit } from './auditService.js';
 import { readVersions, toCriterion } from './criteriaService.js';
@@ -64,7 +64,7 @@ export const toChallenge = (row) =>
     createdAt: row.created_at,
   };
 
-export function createVerificationService({ database, env, usage, engine, inference, onQueued }) {
+export function createVerificationService({ database, usage, engine, inference, onQueued }) {
   async function startJob(client, userId, task, { key, evidenceIds, kind }) {
     const [version] = await readVersions(client, userId, task.id, ['confirmed']);
     if (!version) {
@@ -73,25 +73,10 @@ export function createVerificationService({ database, env, usage, engine, infere
     if (engine.needsModel(version.criteria) && !inference.available) {
       throw notConfigured('Evidence analysis');
     }
-    const period = await usage.reserve(
-      userId,
-      metrics.verification,
-      1,
-      env.LIMIT_VERIFICATIONS_PER_DAY,
-      client,
-    );
-    if (!period) {
-      throw new AppError(
-        429,
-        'daily_limit',
-        `You can start ${env.LIMIT_VERIFICATIONS_PER_DAY} verifications a day. Your evidence is saved, so you can verify it tomorrow.`,
-        { retryAt: nextUtcDay().toISOString() },
-      );
-    }
     const { rows } = await client.query(
-      `insert into verification_jobs (task_id, user_id, criteria_version_id, idempotency_key, kind, usage_period)
-       values ($1, $2, $3, $4, $5, $6) returning *`,
-      [task.id, userId, version.id, key, kind, period],
+      `insert into verification_jobs (task_id, user_id, criteria_version_id, idempotency_key, kind)
+       values ($1, $2, $3, $4, $5) returning *`,
+      [task.id, userId, version.id, key, kind],
     );
     await client.query(
       `insert into verification_job_evidence (job_id, evidence_id, task_id, user_id)
@@ -137,7 +122,8 @@ export function createVerificationService({ database, env, usage, engine, infere
     );
   }
 
-  // Ends waiting work and gives the daily allowance back. The caller holds the task lock
+  // Ends waiting work. Jobs from before the daily limit was removed get their count back.
+  // The caller holds the task lock
   async function cancelQueued(client, userId, taskId) {
     const { rows } = await client.query(
       `update verification_jobs set status = 'cancelled', stage = 'done', finished_at = now(), waiting_reason = null
@@ -168,10 +154,12 @@ export function createVerificationService({ database, env, usage, engine, infere
   // Fixed checks run without the hosted model, so they need no consent
   async function usesModel(client, task) {
     const { rows } = await client.query(
-      "select 1 from acceptance_criteria where criteria_version_id = $1 and verification_method <> 'deterministic' limit 1",
+      `select description, verification_method as method, check_spec as check
+       from acceptance_criteria where criteria_version_id = $1`,
       [task.active_criteria_version_id],
     );
-    return rows.length > 0;
+    // A point that only states a word count is counted, like a fixed check
+    return engine.needsModel(rows.map((row) => ({ ...row, check: row.check ?? undefined })));
   }
 
   return {

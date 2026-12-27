@@ -11,6 +11,13 @@ import { taskStatusFor } from '../verification/decision.js';
 const leaseSeconds = 120;
 const renewEveryMs = 30_000;
 const longestWaitHours = 72;
+// Growing waits for a service that fails for a while: about 30 s, 1, 2, 4 and 8 min, then 10 min
+const firstWaitMs = 30_000;
+const longestRetryMs = 10 * 60_000;
+// A service that keeps failing ends the job, so the evidence can be sent again
+const mostWaits = 10;
+// A used-up allowance resets at midnight UTC; waiting jobs are spread over a few minutes after it
+const resetSpreadMs = 5 * 60_000;
 
 class Cancelled extends Error {}
 class LeaseLost extends Error {}
@@ -22,7 +29,7 @@ const summaries = {
   uncertain: 'The evidence does not settle whether the task is done.',
   additional_evidence_required: 'Suitable evidence is missing.',
   infrastructure_error:
-    'The verification could not be finished because a service failed. This says nothing about your task, and it does not count toward your daily limit.',
+    'The verification could not be finished because a service failed. This says nothing about your task. Your evidence is kept, so you can verify it again.',
 };
 
 // Two criteria are the same only if everything that affects the check is the same
@@ -43,6 +50,7 @@ export function createVerificationWorker({
   usage,
   logger,
   pollMs = 15_000,
+  random = Math.random,
 }) {
   let timer;
   let running;
@@ -323,11 +331,19 @@ export function createVerificationWorker({
       .catch((error) => logger.warn({ err: error }, 'push message was not sent'));
   }
 
+  function nextTry(error, waits) {
+    if (error.reason === 'quota' && error.retryAt) {
+      return new Date(error.retryAt.getTime() + random() * resetSpreadMs);
+    }
+    if (error.retryAt) return error.retryAt;
+    const delay = Math.min(longestRetryMs, firstWaitMs * 2 ** Math.min(waits - 1, 10));
+    return new Date(Date.now() + delay * (0.8 + random() * 0.4));
+  }
+
   // Puts the job back without counting it as a failed try
   async function postpone(job, error) {
     const waits = (job.checkpoint.waits ?? 0) + 1;
-    const delay = Math.min(60, 2 ** Math.min(waits - 1, 6)) * 60_000;
-    const retryAt = error.retryAt ?? new Date(Date.now() + delay);
+    const retryAt = nextTry(error, waits);
     await withOwnership(job, async (client) => {
       await client.query(
         `update verification_jobs set status = 'queued', stage = 'queued', locked_by = null, locked_until = null,
@@ -421,7 +437,11 @@ export function createVerificationWorker({
       else if (error instanceof ServiceUnavailable) {
         log.warn({ reason: error.reason, detail: error.message }, 'verification is waiting');
         const tooLong = Date.now() - new Date(job.created_at) > longestWaitHours * 3_600_000;
-        await (tooLong ? giveUp('waited too long') : postpone(job, error));
+        // Only a used-up allowance may wait for its reset; other failures are retried a few times
+        const tooMany = error.reason !== 'quota' && (job.checkpoint.waits ?? 0) >= mostWaits;
+        if (tooLong) await giveUp('waited too long');
+        else if (tooMany) await giveUp('the service kept failing');
+        else await postpone(job, error);
       } else {
         log.error({ err: error }, 'verification failed');
         await (job.attempt_count >= job.max_attempts

@@ -1,10 +1,9 @@
 import { findTask } from '../db/taskRows.js';
 import { criteriaSystem, asData } from '../inference/prompts.js';
-import { AppError, nextUtcDay, notFoundError, ServiceUnavailable } from '../utils/errors.js';
+import { AppError, notFoundError, ServiceUnavailable } from '../utils/errors.js';
 import { balanceWeights, generatedSchema } from '../validators/criteria.js';
 import { recordAudit } from './auditService.js';
 import { hasConsent, requireConsent } from './accountService.js';
-import { metrics } from './usageService.js';
 
 const editable = new Set([
   'pending',
@@ -61,7 +60,7 @@ export async function readVersions(client, userId, taskId, statuses) {
   }));
 }
 
-export function createCriteriaService({ database, env, usage, inference }) {
+export function createCriteriaService({ database, inference }) {
   async function editableTask(client, userId, taskId, options) {
     const task = await findTask(client, userId, taskId, options);
     if (!task) throw notFoundError('This task');
@@ -145,16 +144,6 @@ export function createCriteriaService({ database, env, usage, inference }) {
       if (!inference.available) {
         throw new ServiceUnavailable('provider_unavailable', 'no model is configured');
       }
-      const limit = env.LIMIT_GENERATIONS_PER_DAY;
-      const period = await usage.reserve(userId, metrics.generation, 1, limit);
-      if (!period) {
-        throw new AppError(
-          429,
-          'daily_limit',
-          `You can generate criteria ${limit} times a day. You can still write them yourself.`,
-          { retryAt: nextUtcDay().toISOString() },
-        );
-      }
       let proposal;
       try {
         proposal = await inference.generate(
@@ -170,7 +159,6 @@ export function createCriteriaService({ database, env, usage, inference }) {
           generatedSchema,
         );
       } catch (error) {
-        await usage.settle(userId, metrics.generation, period, 1, 0);
         if (error.name === 'InvalidModelOutput') {
           throw new ServiceUnavailable('provider_unavailable', error.message);
         }

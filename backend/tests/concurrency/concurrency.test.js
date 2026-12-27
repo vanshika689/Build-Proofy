@@ -157,7 +157,11 @@ describe('on a real PostgreSQL server', () => {
       first.verification.submit(userId, taskId, { key: randomUUID(), evidenceIds: [evidenceId] }),
     );
     expect(succeeded(results)).toHaveLength(1);
-    expect(await first.usage.usedToday(userId, 'verification')).toBe(1);
+    const { rows } = await database.query(
+      'select count(*)::int as count from verification_jobs where task_id = $1',
+      [taskId],
+    );
+    expect(rows[0].count).toBe(1);
     const job = succeeded(results)[0].value;
     await first.verification.cancel(userId, job.id);
   });

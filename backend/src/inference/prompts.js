@@ -26,6 +26,7 @@ Rules:
 - Use only what the evidence shows. Never assume something that is not visible.
 - "satisfied": the evidence clearly shows the criterion is met. "not_satisfied": the evidence clearly shows it is not met. "insufficient": the evidence does not settle it.
 - A statement by the user that something is done is a claim, not proof, unless the criterion asks for a written text.
+- Some criteria show a result measured by the program, such as a word count. That measurement is correct: never count again. A measurement is only a constraint and never proof on its own: also judge whether the evidence is meaningful content that does what the task asks. When a criterion names little beyond the measurement, such as "Min" or "At least 20 words", judge the content by the task title and description: it is satisfied only when the evidence is relevant to the task and makes sense. Unrelated, random or meaningless text is not_satisfied, however long it is. The word counts given with evidence are measured too.
 - confidence is between 0 and 1. Be strict: use values above 0.8 only when the evidence is direct and unambiguous.
 - List the evidence identifiers you relied on. Never invent identifiers.
 - Report contradictions between evidence items.

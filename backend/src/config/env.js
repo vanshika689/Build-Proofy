@@ -68,8 +68,6 @@ const schema = z
     IMAGE_SIMILARITY_DISTANCE: wholeNumber(0, 32).default(6),
 
     // Daily limits and shared allowances. The shared ones stay below the free allowances
-    LIMIT_VERIFICATIONS_PER_DAY: wholeNumber(0).default(5),
-    LIMIT_GENERATIONS_PER_DAY: wholeNumber(0).default(10),
     LIMIT_STORAGE_MB: wholeNumber(1).default(50),
     LIMIT_TOTAL_STORAGE_MB: wholeNumber(1).default(800),
     LIMIT_INFERENCE_UNITS_PER_DAY: wholeNumber(0).default(8000),

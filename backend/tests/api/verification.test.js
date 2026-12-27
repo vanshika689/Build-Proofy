@@ -89,7 +89,11 @@ describe('a verification', () => {
     const second = await user.submit(task, [evidence], key);
     expect(second.body.id).toBe(first.body.id);
     expect((await user.submit(task, [evidence])).body.error.code).toBe('already_verifying');
-    expect((await user.get('/me')).body.usage.verificationsToday).toBe(1);
+    const { rows } = await api.database.query(
+      'select count(*)::int as count from verification_jobs where task_id = $1',
+      [task],
+    );
+    expect(rows[0].count).toBe(1);
   });
 
   it('cannot use the evidence or results of someone else', async () => {
@@ -105,18 +109,153 @@ describe('a verification', () => {
     expect((await other.post(`/attempts/${attempt.id}/appeal`, appeal)).status).toBe(404);
   });
 
-  it('stops at the daily limit and keeps the evidence', async () => {
+  it('has no daily limit, also after many verifications on one day', async () => {
     const work = await prepare();
     const day = new Date().toISOString().slice(0, 10);
+    // A count from before the limit was removed is ignored
     await api.database.query(
-      "insert into usage_counters (user_id, metric, period, used) values ($1, 'verification', $2, 5)",
+      "insert into usage_counters (user_id, metric, period, used) values ($1, 'verification', $2, 50)",
       [user.id, day],
     );
     const response = await user.submit(work.task, [work.evidence]);
-    expect(response.status).toBe(429);
-    expect(await api.status(work.task)).toBe('pending');
-    const { evidence } = (await user.get(`/tasks/${work.task}/overview`)).body;
-    expect(evidence).toHaveLength(1);
+    expect(response.status).toBe(202);
+    expect(await api.status(work.task)).toBe('verification_queued');
+  });
+});
+
+describe('a word count', () => {
+  const task = { title: 'Explain minimum spanning trees', description: 'For the exam on graphs' };
+  const point = (description, extra = {}) => ({
+    ...criterion(description, 100),
+    evidenceTypes: ['text'],
+    ...extra,
+  });
+  const words = (count, word) => Array.from({ length: count }, () => word).join(' ');
+  const relevant = (count) =>
+    `A minimum spanning tree connects all vertices of a weighted graph with the least total edge weight. ${words(count - 17, 'edge')}`;
+  const assessed = (verdict, reasoning) => reviewAnswer([{ verdict, reasoning, confidence: 0.9 }]);
+  async function verifyText(criteria, text) {
+    const id = await user.createTask(task);
+    await user.confirm(id, criteria);
+    const evidence = await user.addText(id, text);
+    return { task: id, attempt: await verify({ task: id, evidence }) };
+  }
+
+  it('passes relevant content of enough words', async () => {
+    api.model.answers = [assessed('satisfied', 'It explains minimum spanning trees.')];
+    const { attempt } = await verifyText([point('Minimum 20 words')], relevant(30));
+    expect(attempt.outcome).toBe('accepted');
+    expect(attempt.results[0]).toMatchObject({ verdict: 'passed', basis: 'combined' });
+    expect(attempt.results[0].reasoning).toBe(
+      'Word count passed: It has 30 words; at least 20 words are needed. Content: It explains minimum spanning trees. Decision: met.',
+    );
+    // The model is given the task, the point and the measured constraint
+    const prompt = api.model.requests[0].text;
+    expect(prompt).toContain('Explain minimum spanning trees');
+    expect(prompt).toContain('For the exam on graphs');
+    expect(prompt).toContain(
+      'C1: "Minimum 20 words" (measured by the program: passed. It has 30 words; at least 20 words are needed.)',
+    );
+    expect(prompt).toContain('E1 (text, 30 words)');
+  });
+
+  it('fails irrelevant content of enough words', async () => {
+    api.model.answers = [assessed('not_satisfied', 'The text is about football.')];
+    const football = `${words(15, 'football')} is played with a ball by two teams of eleven players.`;
+    const { attempt } = await verifyText([point('Minimum 20 words')], football);
+    expect(attempt.outcome).toBe('rejected');
+    expect(attempt.results[0]).toMatchObject({ verdict: 'failed', basis: 'combined' });
+    expect(attempt.results[0].reasoning).toBe(
+      'Word count passed: It has 26 words; at least 20 words are needed. Content: The text is about football. Decision: not met.',
+    );
+  });
+
+  it('fails relevant content that is too short, whatever the assessment says', async () => {
+    api.model.answers = [assessed('satisfied', 'It explains minimum spanning trees.')];
+    const { attempt } = await verifyText(
+      [point('Minimum 20 words')],
+      'A minimum spanning tree links all vertices at least cost.',
+    );
+    expect(attempt.results[0]).toMatchObject({ verdict: 'failed', basis: 'verified_fact' });
+    expect(attempt.results[0].reasoning).toMatch(
+      /^Word count failed: It has 10 words; at least 20 words are needed\. .*Decision: not met\.$/,
+    );
+  });
+
+  it('fails random words, however many', async () => {
+    api.model.answers = [assessed('not_satisfied', 'The text has no meaning.')];
+    const { attempt } = await verifyText([point('Minimum 20 words')], words(40, 'qwerty'));
+    expect(attempt.outcome).toBe('rejected');
+    expect(attempt.results[0].verdict).toBe('failed');
+  });
+
+  it('is never proof on its own, also for a point named only "Min"', async () => {
+    api.model.answers = [assessed('not_satisfied', 'It does not explain the topic.')];
+    const min = point('Min', { check: { kind: 'text_length', words: 20 } });
+    const { attempt } = await verifyText([min], words(25, 'graph'));
+    expect(attempt.results[0].verdict).toBe('failed');
+    expect(api.model.requests[0].text).toContain(
+      'C1: "Min" (measured by the program: passed. It has 25 words; at least 20 words are needed.)',
+    );
+  });
+
+  it('leaves an unclear assessment open', async () => {
+    api.model.answers = [reviewAnswer([{ verdict: 'insufficient', confidence: 0.5 }])];
+    const { attempt } = await verifyText([point('Minimum 20 words')], relevant(30));
+    expect(attempt.results[0].verdict).toBe('uncertain');
+    expect(attempt.results[0].reasoning).toMatch(/Decision: not settled\.$/);
+  });
+
+  it('needs the assessment and consent unless the check decides alone', async () => {
+    await user.post('/me/consent', { granted: false });
+    const id = await user.createTask(task);
+    await user.confirm(id, [point('Minimum 20 words')]);
+    const evidence = await user.addText(id, relevant(30));
+    expect((await user.submit(id, [evidence])).body.error.code).toBe('consent_needed');
+
+    // Only an explicit choice makes the count the whole decision
+    const alone = point('Minimum 20 words', {
+      method: 'deterministic',
+      check: { kind: 'text_length', words: 20 },
+    });
+    const { attempt } = await verifyText([alone], relevant(30));
+    expect(attempt).toMatchObject({ outcome: 'accepted', usedModel: false });
+    expect(api.model.requests).toHaveLength(0);
+  });
+
+  it('fails above a maximum', async () => {
+    const { attempt } = await verifyText(
+      [point('No more than 3 words')],
+      'far too many words here',
+    );
+    expect(attempt.results[0].verdict).toBe('failed');
+    expect(attempt.results[0].reasoning).toMatch(
+      /^Word count failed: It has 5 words; at most 3 words are needed\./,
+    );
+  });
+});
+
+describe('the model answer', () => {
+  it('is understood when the criteria are named differently', async () => {
+    const answer = reviewAnswer(['satisfied', 'satisfied']);
+    answer.criteria[0].id = '1';
+    answer.criteria[1].id = 'c 2';
+    answer.criteria[0].evidence = ['e1'];
+    answer.criteria[1].evidence = ['1'];
+    api.model.answers = [answer];
+    const attempt = await verify(await prepare());
+    expect(attempt.outcome).toBe('accepted');
+    expect(api.model.requests).toHaveLength(1);
+  });
+
+  it('is asked for again once when it names no criterion', async () => {
+    const wrong = reviewAnswer(['satisfied', 'satisfied']);
+    wrong.criteria.forEach((item) => (item.id = 'X'));
+    api.model.answers = [wrong, reviewAnswer(['satisfied', 'satisfied'])];
+    const attempt = await verify(await prepare());
+    expect(attempt.outcome).toBe('accepted');
+    expect(api.model.requests).toHaveLength(2);
+    expect(api.model.requests[1].text).toContain('Your previous answer named no criterion');
   });
 });
 
@@ -181,7 +320,11 @@ describe('a service failure', () => {
     expect(await api.status(work.task)).toBe('verification_queued');
     const { job } = (await user.get(`/tasks/${work.task}/overview`)).body;
     expect(job).toMatchObject({ waitingReason: 'quota' });
-    expect(Date.parse(job.expectedAfter)).toBe(+nextUtcDay());
+    // Right after the reset, spread over a few minutes
+    const after = Date.parse(job.expectedAfter) - nextUtcDay();
+    expect(after).toBeGreaterThanOrEqual(0);
+    expect(after).toBeLessThanOrEqual(5 * 60_000);
+    expect(await lastAttempt(work.task)).toBeNull();
 
     api.model.answers = [reviewAnswer(['satisfied', 'satisfied'])];
     await runAgain();
@@ -204,7 +347,53 @@ describe('a service failure', () => {
     expect(await api.status(work.task)).toBe('awaiting_evidence');
     const overview = (await user.get(`/tasks/${work.task}/overview`)).body;
     expect(overview.challenge).toBeNull();
-    expect((await user.get('/me')).body.usage.verificationsToday).toBe(0);
+    expect(overview.evidence).toHaveLength(1);
+  });
+
+  it('waits longer each time, then ends with the evidence kept', async () => {
+    const work = await prepare();
+    api.model.answers = [new ServiceUnavailable('provider_unavailable', 'down')];
+    await user.submit(work.task, [work.evidence]);
+    await api.services.worker.runOnce();
+    const wait = async () => {
+      const { job } = (await user.get(`/tasks/${work.task}/overview`)).body;
+      expect(job.waitingReason).toBe('provider_unavailable');
+      return Date.parse(job.expectedAfter) - Date.now();
+    };
+    const first = await wait();
+    expect(first).toBeGreaterThan(20_000);
+    expect(first).toBeLessThan(40_000);
+    await runAgain();
+    const second = await wait();
+    expect(second).toBeGreaterThan(45_000);
+    expect(second).toBeLessThan(75_000);
+    expect(await api.status(work.task)).toBe('verification_queued');
+
+    await api.database.query(
+      `update verification_jobs set checkpoint = checkpoint || '{"waits": 10}' where task_id = $1`,
+      [work.task],
+    );
+    await runAgain();
+    expect((await lastAttempt(work.task)).outcome).toBe('infrastructure_error');
+    expect(await api.status(work.task)).toBe('awaiting_evidence');
+    const { evidence } = (await user.get(`/tasks/${work.task}/overview`)).body;
+    expect(evidence).toHaveLength(1);
+    expect(evidence[0].status).toBe('submitted');
+  });
+
+  it('keeps waiting for a used-up allowance, however often it waited', async () => {
+    const work = await prepare();
+    api.model.answers = [
+      new ServiceUnavailable('quota', 'allowance used up', { retryAt: nextUtcDay() }),
+    ];
+    await user.submit(work.task, [work.evidence]);
+    await api.database.query(
+      `update verification_jobs set checkpoint = checkpoint || '{"waits": 20}' where task_id = $1`,
+      [work.task],
+    );
+    await api.services.worker.runOnce();
+    expect(await lastAttempt(work.task)).toBeNull();
+    expect(await api.status(work.task)).toBe('verification_queued');
   });
 
   it('is retried a few times when the answer is never valid', async () => {
@@ -274,13 +463,14 @@ describe('a restart', () => {
 });
 
 describe('cancelling', () => {
-  it('ends waiting work and returns the allowance', async () => {
+  it('ends waiting work and keeps the evidence', async () => {
     const work = await prepare();
     const job = await user.submit(work.task, [work.evidence]);
     const { body } = await user.post(`/verifications/${job.body.id}/cancel`);
     expect(body.status).toBe('cancelled');
     expect(await api.status(work.task)).toBe('awaiting_evidence');
-    expect((await user.get('/me')).body.usage.verificationsToday).toBe(0);
+    const { evidence } = (await user.get(`/tasks/${work.task}/overview`)).body;
+    expect(evidence[0].status).toBe('submitted');
   });
 
   it('stops running work at the next step', async () => {

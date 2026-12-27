@@ -24,6 +24,20 @@ function assess(criterion, { check, review, usable, suspicious, reused }) {
     });
   }
   const checked = check && check.result !== 'unavailable' ? check : null;
+  // A word count is a constraint on the content, not proof that the content does the task
+  const constraint = checked?.kind === 'text_length';
+  const decisions = { passed: 'met', failed: 'not met', uncertain: 'not settled' };
+  // The report keeps the measured part, the assessed part and the decision apart
+  const explained = (verdict, content) =>
+    checked
+      ? [
+          `${constraint ? 'Word count' : 'Automatic check'} ${checked.result}: ${checked.detail}`,
+          content ? `Content: ${content}` : null,
+          `Decision: ${decisions[verdict]}.`,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : content;
 
   if (criterion.method === 'deterministic') {
     if (!checked) {
@@ -37,34 +51,48 @@ function assess(criterion, { check, review, usable, suspicious, reused }) {
 
   // A definite failed check cannot be outvoted by an assessment
   if (checked?.result === 'failed') {
-    return result('failed', 'verified_fact', checked.detail, {
+    return result('failed', 'verified_fact', explained('failed', review?.reasoning), {
       confidence: 1,
       evidenceIds: check.evidenceIds,
     });
   }
   if (!review) {
-    return result('uncertain', 'model_assessment', 'This requirement was not assessed.');
+    return result(
+      'uncertain',
+      'model_assessment',
+      explained('uncertain', 'This requirement was not assessed.'),
+    );
   }
   const cited = review.evidenceIds.filter((id) => usable.includes(id));
   const assessment = { confidence: review.confidence, evidenceIds: cited };
+  const basis = checked ? 'combined' : 'model_assessment';
 
   if (review.verdict === 'not_satisfied' && review.confidence >= failConfidence) {
-    // The check and the assessment disagree
-    if (checked) return result('uncertain', 'combined', review.reasoning, assessment);
-    return result('failed', 'model_assessment', review.reasoning, assessment);
+    // Enough words do not make unrelated content count. Another passed check that the
+    // assessment contradicts is left open, since one of the two must be wrong
+    if (checked && !constraint) {
+      return result('uncertain', basis, explained('uncertain', review.reasoning), assessment);
+    }
+    return result('failed', basis, explained('failed', review.reasoning), assessment);
   }
   if (review.verdict === 'satisfied') {
     const trusted = cited.filter((id) => !suspicious.has(id));
     if (!cited.length) {
-      return result('uncertain', 'model_assessment', 'The assessment names no evidence for this.', {
-        confidence: review.confidence,
-      });
+      return result(
+        'uncertain',
+        basis,
+        explained('uncertain', 'The assessment names no evidence for this.'),
+        { confidence: review.confidence },
+      );
     }
     if (!trusted.length) {
       return result(
         'uncertain',
-        'model_assessment',
-        'The evidence contains text addressed to the verification, so it was not relied on.',
+        basis,
+        explained(
+          'uncertain',
+          'The evidence contains text addressed to the verification, so it was not relied on.',
+        ),
         assessment,
       );
     }
@@ -72,18 +100,13 @@ function assess(criterion, { check, review, usable, suspicious, reused }) {
     if (check && !checked) return result('uncertain', 'combined', check.detail, assessment);
     const needed = trusted.every((id) => reused.has(id)) ? reusedPassConfidence : passConfidence;
     if (review.confidence >= needed) {
-      return result('passed', checked ? 'combined' : 'model_assessment', review.reasoning, {
+      return result('passed', basis, explained('passed', review.reasoning), {
         ...assessment,
         evidenceIds: trusted,
       });
     }
   }
-  return result(
-    'uncertain',
-    checked ? 'combined' : 'model_assessment',
-    review.reasoning,
-    assessment,
-  );
+  return result('uncertain', basis, explained('uncertain', review.reasoning), assessment);
 }
 
 /**

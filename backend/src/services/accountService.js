@@ -63,7 +63,7 @@ export async function requireConsent(client, userId) {
   }
 }
 
-export function createAccountService({ database, env, usage, accountAdmin, github, features }) {
+export function createAccountService({ database, env, accountAdmin, github, features }) {
   async function read(client, userId) {
     const { rows } = await client.query(
       `select p.*, u.feedback_style, u.theme_mode, u.challenges_enabled, u.notifications_enabled,
@@ -103,10 +103,6 @@ export function createAccountService({ database, env, usage, accountAdmin, githu
       usage: {
         storageBytes: Number(row.storage_used),
         storageLimitBytes: env.LIMIT_STORAGE_MB * 1024 * 1024,
-        verificationsToday: await usage.usedToday(userId, 'verification', client),
-        verificationsPerDay: env.LIMIT_VERIFICATIONS_PER_DAY,
-        generationsToday: await usage.usedToday(userId, 'criteria_generation', client),
-        generationsPerDay: env.LIMIT_GENERATIONS_PER_DAY,
       },
       features,
     };

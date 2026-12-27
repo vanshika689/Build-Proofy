@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { InvalidModelOutput } from '../inference/json.js';
 import { asData, reviewSystem } from '../inference/prompts.js';
+import { countWords } from './documentText.js';
 
 const maxImages = 4;
 const textPerItem = 8000;
@@ -63,8 +64,24 @@ function describe(item, limit) {
   }
 }
 
+// Models sometimes write c1, "C 1" or just 1 for C1
+const tidy = (id, prefix) => {
+  const plain = String(id)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  return /^\d+$/.test(plain) ? `${prefix}${plain}` : plain;
+};
+
 // Short identifiers keep database ids out of the prompt and make invented ones easy to spot
-export async function reviewEvidence({ inference, task, criteria, evidence, appealReason }) {
+export async function reviewEvidence({
+  inference,
+  task,
+  criteria,
+  checks = new Map(),
+  evidence,
+  appealReason,
+}) {
   const criterionOf = new Map(criteria.map((criterion, index) => [`C${index + 1}`, criterion]));
   const evidenceOf = new Map(evidence.map((item, index) => [`E${index + 1}`, item]));
   const images = [];
@@ -82,12 +99,21 @@ export async function reviewEvidence({ inference, task, criteria, evidence, appe
     const content = describe(item, Math.min(textPerItem, budget));
     budget = Math.max(500, budget - content.length);
     const position = item.image ? `, image number ${images.length}` : '';
-    return `${id} (${item.type}${position}):\n${asData('evidence', content)}`;
+    const text =
+      item.type === 'text' ? item.text : item.type === 'document' ? item.facts.text : null;
+    const size = text ? `, ${countWords(text)} words` : '';
+    return `${id} (${item.type}${size}${position}):\n${asData('evidence', content)}`;
   });
 
-  const list = [...criterionOf].map(
-    ([id, criterion]) => `${id}: ${JSON.stringify(criterion.description)}`,
-  );
+  // A measured result is a fact for the assessment, so a short label is not judged as a concept
+  const list = [...criterionOf].map(([id, criterion]) => {
+    const check = checks.get(criterion.id);
+    const measured =
+      check && check.result !== 'unavailable'
+        ? ` (measured by the program: ${check.result}. ${check.detail})`
+        : '';
+    return `${id}: ${JSON.stringify(criterion.description)}${measured}`;
+  });
   const text = [
     'Task:',
     asData('task', JSON.stringify({ title: task.title, description: task.description })),
@@ -104,20 +130,33 @@ export async function reviewEvidence({ inference, task, criteria, evidence, appe
     `Assess each criterion ${[...criterionOf.keys()].join(', ')} exactly once.`,
   ].join('\n\n');
 
-  const answer = await inference.generate(
-    {
-      purpose: appealReason ? 'appeal' : 'verification',
-      system: reviewSystem,
-      text,
-      images,
-      maxTokens: 3000,
-    },
-    reviewSchema,
-  );
+  const ask = (prompt) =>
+    inference.generate(
+      {
+        purpose: appealReason ? 'appeal' : 'verification',
+        system: reviewSystem,
+        text: prompt,
+        images,
+        maxTokens: 3000,
+      },
+      reviewSchema,
+    );
+  const known = (answer) =>
+    answer.criteria.some((review) => criterionOf.has(tidy(review.id, 'C'))) ||
+    (criterionOf.size === 1 && answer.criteria.length === 1);
 
+  let answer = await ask(text);
+  // One more request when no criterion was recognised, before the job counts as failed
+  if (criteria.length && !known(answer)) {
+    answer = await ask(
+      `${text}\n\nYour previous answer named no criterion. Use exactly the identifiers ${[...criterionOf.keys()].join(', ')}.`,
+    );
+  }
+
+  const only = criterionOf.size === 1 && answer.criteria.length === 1;
   const reviews = {};
   for (const review of answer.criteria) {
-    const criterion = criterionOf.get(review.id.trim().toUpperCase());
+    const criterion = only ? [...criterionOf.values()][0] : criterionOf.get(tidy(review.id, 'C'));
     // Unknown and repeated identifiers are ignored
     if (!criterion || reviews[criterion.id]) continue;
     reviews[criterion.id] = {
@@ -125,9 +164,7 @@ export async function reviewEvidence({ inference, task, criteria, evidence, appe
       confidence: review.confidence,
       reasoning: review.reasoning.trim(),
       missing: review.missing,
-      evidenceIds: review.evidence
-        .map((id) => evidenceOf.get(id.trim().toUpperCase())?.id)
-        .filter(Boolean),
+      evidenceIds: review.evidence.map((id) => evidenceOf.get(tidy(id, 'E'))?.id).filter(Boolean),
     };
   }
   if (criteria.length && !Object.keys(reviews).length) {
@@ -135,11 +172,11 @@ export async function reviewEvidence({ inference, task, criteria, evidence, appe
   }
   const flagged = answer.evidence
     .filter((item) => item.containsInstructions)
-    .map((item) => evidenceOf.get(item.id.trim().toUpperCase())?.id)
+    .map((item) => evidenceOf.get(tidy(item.id, 'E'))?.id)
     .filter(Boolean);
   const irrelevant = answer.evidence
     .filter((item) => item.relevance === 'irrelevant')
-    .map((item) => evidenceOf.get(item.id.trim().toUpperCase())?.id)
+    .map((item) => evidenceOf.get(tidy(item.id, 'E'))?.id)
     .filter(Boolean);
   return { reviews, flagged, irrelevant, contradictions: answer.contradictions, notes };
 }

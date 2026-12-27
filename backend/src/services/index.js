@@ -44,7 +44,7 @@ export function createServices({ env, logger, database, overrides = {} }) {
 
   const githubService = createGithubService({ database, env, client: github });
   const notifications = createNotificationService({ database, push, logger });
-  const criteria = createCriteriaService({ database, env, usage, inference });
+  const criteria = createCriteriaService({ database, inference });
   const engine = createVerificationEngine({
     env,
     database,
@@ -59,7 +59,6 @@ export function createServices({ env, logger, database, overrides = {} }) {
   });
   const verification = createVerificationService({
     database,
-    env,
     usage,
     engine,
     inference,
@@ -87,7 +86,6 @@ export function createServices({ env, logger, database, overrides = {} }) {
     account: createAccountService({
       database,
       env,
-      usage,
       accountAdmin,
       github: githubService,
       // Lets the app hide what this server cannot do

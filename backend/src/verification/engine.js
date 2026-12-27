@@ -6,6 +6,7 @@ import { countWords, looksLikeInstructions, readDocument } from './documentText.
 import { checkGithub, inspectCommit, inspectRepository } from './githubChecks.js';
 import { hashDistance, perceptualHash } from './hashes.js';
 import { imageForAnalysis, readImageFacts } from './imageFacts.js';
+import { describeWordCount, withMeasuredRules } from './measurable.js';
 import { reviewEvidence } from './modelReview.js';
 import { checkPage, inspectWebsite } from './websiteChecks.js';
 
@@ -198,11 +199,16 @@ export function createVerificationEngine({
           if (item.problem) add(criterion, item, unavailable(item.problem));
           else {
             const words = countWords(item.text ?? item.facts.text);
-            const enough = words >= check.words;
-            const detail = `It has ${words} words; ${check.words} are needed.`;
+            const min = check.words || null;
+            const max = check.maxWords ?? null;
+            const enough = !min || words >= min;
+            const fits = !max || words <= max;
+            const needed = describeWordCount({ min, max });
+            const detail = `It has ${words} words; ${needed} are needed.`;
+            // A shortened document may have more words than were read
             const unsure = !enough && item.facts.truncated;
             add(criterion, item, {
-              result: enough ? 'passed' : unsure ? 'unavailable' : 'failed',
+              result: enough && fits ? 'passed' : unsure ? 'unavailable' : 'failed',
               detail,
             });
           }
@@ -230,6 +236,7 @@ export function createVerificationEngine({
       );
       const chosen = list.filter((answer) => answer.result === result);
       checks.set(id, {
+        kind: criteria.find((criterion) => criterion.id === id).check.kind,
         result,
         detail: chosen[0].detail,
         evidenceIds: chosen.map((answer) => answer.evidenceId),
@@ -241,11 +248,12 @@ export function createVerificationEngine({
   return {
     provider: inference.provider,
     model: inference.model,
-    needsModel: (criteria) => criteria.some((criterion) => criterion.method !== 'deterministic'),
+    needsModel: (criteria) =>
+      withMeasuredRules(criteria).some((criterion) => criterion.method !== 'deterministic'),
 
     async analyze({
       task,
-      criteria,
+      criteria: confirmed,
       evidence,
       earlier,
       appealReason,
@@ -253,6 +261,7 @@ export function createVerificationEngine({
       saveCheckpoint,
       enterStage,
     }) {
+      const criteria = withMeasuredRules(confirmed);
       await enterStage('validation');
       const needsAccount = evidence.some((item) => item.type.startsWith('github'));
       const account = needsAccount ? await githubService.account(task.user_id) : null;
@@ -323,6 +332,7 @@ export function createVerificationEngine({
           inference,
           task,
           criteria: assessed,
+          checks,
           evidence: readable,
           appealReason,
         });

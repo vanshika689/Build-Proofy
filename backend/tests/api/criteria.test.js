@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { nextUtcDay, ServiceUnavailable } from '../../src/utils/errors.js';
+import { ServiceUnavailable } from '../../src/utils/errors.js';
 import { createTestApp, criterion } from '../helpers/testApp.js';
 
 let api;
@@ -29,7 +29,7 @@ const proposal = {
 
 beforeAll(async () => {
   api = await createTestApp({
-    settings: { LIMIT_GENERATIONS_PER_DAY: '3', LIMIT_INFERENCE_UNITS_PER_DAY: '1000' },
+    settings: { LIMIT_INFERENCE_UNITS_PER_DAY: '1000' },
   });
 });
 beforeEach(async () => {
@@ -78,23 +78,23 @@ describe('generated criteria', () => {
     expect(api.model.requests[1].text).toContain('was refused');
   });
 
-  it('give the daily allowance back when the model fails', async () => {
+  it('answer that the service failed when the model gives no usable answer', async () => {
     await user.consent();
     api.model.answers = ['nonsense'];
     const response = await generate(await user.createTask());
     expect(response.status).toBe(503);
-    expect((await user.get('/me')).body.usage.generationsToday).toBe(0);
+    expect(response.body.error.code).toBe('provider_unavailable');
   });
 
-  it('stop at the daily limit of the user', async () => {
+  it('have no daily limit for a user', async () => {
     await user.consent();
     const id = await user.createTask();
-    for (let count = 0; count < 3; count++) expect((await generate(id)).status).toBe(200);
-    const response = await generate(id);
-    expect(response.status).toBe(429);
-    expect(response.body.error).toMatchObject({ code: 'daily_limit' });
-    expect(Date.parse(response.body.error.details.retryAt)).toBe(+nextUtcDay());
-    expect(api.model.requests).toHaveLength(3);
+    for (let count = 0; count < 12; count++) expect((await generate(id)).status).toBe(200);
+    expect(api.model.requests).toHaveLength(12);
+    const { rows } = await api.database.query(
+      "select count(*)::int as count from usage_counters where metric = 'criteria_generation'",
+    );
+    expect(rows[0].count).toBe(0);
   });
 
   it('stop before the shared free allowance is used up', async () => {
