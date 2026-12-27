@@ -250,6 +250,32 @@ All checks after the fixes: backend lint and formatting clean, 372 of 372 tests;
 
 Evidence read back through the backend (`evidence` command, read-only, December 20): 6 items kept and 2 deleted; every stored file was fetched back with matching size and content type; the deleted items' file links are refused; no repeated items; no private or local website address stored, so the refused `192.168.1.1` was not saved. The plan expected 5 kept and 1 deleted; where the extra kept and extra deleted item come from is still being checked against the time each item was added. The phone's own evidence folder is empty after the uploads, but Android's image and file pickers left copies of the picked files in the app's cache (three images and a PDF); see PLAN, known issues.
 
+### Added features
+
+| # | Result |
+|---|---|
+| New task shortcut | **Passed:** a long press on the app icon offers New task; it opens the sheet, and discarding it leads to Today |
+| Daily summary | **Passed:** off by default; once on, a "Due today" message with the counts arrived after a short delay and opened Today |
+
+### Combined local session, M4 to M8
+
+December 27, local backend without a model.
+
+| # | Result |
+|---|---|
+| 4.1, 6.1, 6.2 | **Blocked:** the text was saved, but verifying answered "Evidence analysis is not available on this server yet". The task has a point without an automatic check, which needs the model. Repeat after Cloudflare Workers AI is set up |
+| 4.3 | **Blocked:** the commit address was saved, verifying gave the same answer. Repeat after Cloudflare Workers AI is set up |
+| 6.3 | **Blocked:** two required points (at least 50 words; contains "BuildProof"), evidence meeting only the first; verifying gave the same answer. A point is checked without the model only when "This check decides alone" is on |
+| 8.3 | **Passed** with a new account: deleting with a wrong password was refused, with the right one the account was deleted, and signing in afterwards was refused. The local server sends no email: the confirmation code for the new account was taken from the backend log. Real email delivery stays a hosted test (8.8) |
+| 4.2, 4.4, 4.5 | **Passed** |
+| 6.5, 6.6 | **Passed** |
+| 7.1, 7.2, 7.3, 7.5 | **Passed** |
+| 8.1, 8.2 | **Passed** |
+
+Limitation, not a failure: the local server sends no email. Confirmation and reset codes are printed in the backend window and log. Real delivery is checked on the hosted setup (8.8), which is still open.
+
+Still open from this session: 4.1, 6.1, 6.2, 4.3 and 6.3 (blocked until Cloudflare Workers AI is set up, or repeated with "This check decides alone").
+
 ## M4 Verification
 
 | # | Do this | Expected |
