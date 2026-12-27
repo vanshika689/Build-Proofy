@@ -35,12 +35,14 @@ final evidenceQueueProvider =
 
 // Evidence is kept on the phone until the server has it
 class EvidenceQueue extends Notifier<Map<String, double>> {
-  bool _running = false;
+  Future<void>? _run;
+  bool _again = false;
 
   @override
   Map<String, double> build() {
     if (ref.watch(userIdProvider) == null) return const {};
-    _running = false;
+    _run = null;
+    _again = false;
     // A finished sync shows that the server can be reached
     ref.listen(syncProvider.select((sync) => sync.lastSync), (_, last) {
       if (last != null) unawaited(upload());
@@ -136,9 +138,20 @@ class EvidenceQueue extends Notifier<Map<String, double>> {
     await upload();
   }
 
-  Future<void> upload() async {
-    if (_running || ref.read(userIdProvider) == null) return;
-    _running = true;
+  // One run at a time. A call during a run joins it, and the run looks for
+  // drafts once more before it ends, so no call is lost
+  Future<void> upload() {
+    if (ref.read(userIdProvider) == null) return Future.value();
+    _again = true;
+    final running = _run;
+    if (running != null) return running;
+    final done = Completer<void>();
+    final run = _run = done.future;
+    _drain(run).then(done.complete, onError: done.completeError);
+    return run;
+  }
+
+  Future<void> _drain(Future<void> run) async {
     final store = ref.read(taskStoreProvider);
     // Signing out or changing the account ends this run
     bool current() =>
@@ -146,33 +159,37 @@ class EvidenceQueue extends Notifier<Map<String, double>> {
         ref.read(userIdProvider) != null &&
         identical(store, ref.read(taskStoreProvider));
     try {
-      while (current()) {
-        final draft = await store.nextDraft();
-        if (draft == null || !current()) break;
-        try {
-          await _send(draft);
-          await store.removeDraft(draft.id);
-          await _deleteFile(draft);
-        } on ApiFailure catch (failure) {
+      while (_again && current()) {
+        _again = false;
+        while (current()) {
+          final draft = await store.nextDraft();
+          if (draft == null || !current()) break;
+          try {
+            await _send(draft);
+            await store.removeDraft(draft.id);
+            await _deleteFile(draft);
+          } on ApiFailure catch (failure) {
+            if (!current()) break;
+            // Other problems pass by themselves, so the draft keeps waiting
+            if (failure.kind != ApiFailureKind.rejected) break;
+            await store.setDraftProblem(
+              draft.id,
+              failure.serverMessage ?? 'The server refused this evidence.',
+            );
+          } on FileSystemException {
+            await store.setDraftProblem(
+              draft.id,
+              'The file is no longer on this phone. Add it again.',
+            );
+          }
           if (!current()) break;
-          // Other problems pass by themselves, so the draft keeps waiting
-          if (failure.kind != ApiFailureKind.rejected) break;
-          await store.setDraftProblem(
-            draft.id,
-            failure.serverMessage ?? 'The server refused this evidence.',
-          );
-        } on FileSystemException {
-          await store.setDraftProblem(
-            draft.id,
-            'The file is no longer on this phone. Add it again.',
-          );
+          state = {...state}..remove(draft.id);
+          ref.invalidate(documentProvider(overviewPath(draft.taskId)));
         }
-        if (!current()) break;
-        state = {...state}..remove(draft.id);
-        ref.invalidate(documentProvider(overviewPath(draft.taskId)));
       }
     } finally {
-      _running = false;
+      // Cleared in the same step as the last check above, with no wait between
+      if (identical(_run, run)) _run = null;
       if (current()) state = const {};
     }
   }
