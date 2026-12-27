@@ -60,12 +60,12 @@ Free hosting sleeps when idle and takes about a minute to wake. The app calls `G
 
 A release build refuses to start unless its server address uses HTTPS and is a named public host. Local names, IP addresses and known tunnel services are refused. The server applies the same rules to its own settings in production.
 
-## Daily limits
+## Limits
+
+Verifications and criteria suggestions have no limit per user (removed December 27). The shared model allowance below is the only daily limit on them.
 
 | Limit | Default |
 |---|---|
-| Verifications per user and day | 5 |
-| Criteria suggestions per user and day | 10 |
 | Evidence per user | 50 MB |
 | Evidence of all users | 800 MB |
 | Model units of all users and day | 8,000 of 10,000 free |

@@ -93,7 +93,7 @@ Types: `task.create`, `task.update`, `task.status`, `task.delete`, `category.cre
 | 404 | `not_found` |
 | 409 | `criteria_needed`, `evidence_missing`, `already_verifying`, `task_closed`, `policy_changed` |
 | 413, 415 | `body_too_large`, `file_too_large`, `storage_full`, `unsupported_file` |
-| 429 | `rate_limited`, `daily_limit` |
+| 429 | `rate_limited` |
 | 503 | `quota_reached`, `provider_unavailable`, `not_configured`, `auth_unavailable`, `server_busy` |
 | 500 | `internal_error`; details are only in the server log |
 

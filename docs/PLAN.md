@@ -142,7 +142,7 @@ Approved December 25: Direction D design, the simplified product and the consoli
 - Proof can be switched on later from the task menu. Switching it on reopens a done task; switching it off keeps saved criteria. It can't change while a verification is queued or running.
 - New steps go one level deep. Older deeper steps still show, open and finish.
 - Criteria are plain sentences with equal weights. Saving also confirms them, in one request (`PUT /tasks/:id/criteria`). Weight, accepted evidence, checks and Required sit under Advanced per point. Every evidence kind stays accepted unless a point narrows it, so valid evidence is never refused by a guess.
-- The verify sheet starts with all evidence chosen and shows the criteria count and verifications left today.
+- The verify sheet starts with all evidence chosen and shows the criteria count. Verifications and criteria suggestions have no daily limit (December 27).
 - Repeating tasks carry proof and confirmed criteria to the next one, once, also after done, reopen and done again.
 - Challenges are off for new and existing accounts and can be switched on in settings.
 - Design: Newsreader (with its licence), Archivo and IBM Plex Mono; warm paper and ink colours, green for proof, rust for late; flat rows with rules. Light and dark.
